@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Four in a Row, for two</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:20px 12px;background:#1b1f4a;color:#fff;font:16px system-ui,sans-serif;text-align:center}
+main{max-width:440px;margin:auto}
+h1{margin:0 0 6px;font-size:1.6rem}
+#status{min-height:3em;font-size:1.15rem}
+#board{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;background:#3556e8;padding:8px;border-radius:14px}
+.c{aspect-ratio:1;border:0;border-radius:50%;background:#1b1f4a;padding:0;cursor:pointer}
+.p1{background:#ff4d6d}.p2{background:#ffd23f}
+.win{box-shadow:0 0 0 4px #fff}
+.last{border:3px solid #fff}
+button.a{margin:12px 4px 0;padding:12px 18px;border:0;border-radius:8px;background:#fff;color:#1b1f4a;font-weight:700;font-size:1rem}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Four in a row</h1>
+<p id="status">Connecting…</p>
+<div id="board"></div>
+<p id="score"></p>
+<button class="a" id="invite">Send invite link</button>
+<button class="a" id="again" hidden>Play again</button>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let [room, me] = location.hash.slice(1).split('.');
+me = Number(me);
+if (!room || (me !== 1 && me !== 2)) {
+  room = Math.random().toString(36).slice(2, 10);
+  me = 1;
+  try { history.replaceState(null, '', '#' + room + '.1'); } catch (e) {}
+}
+const NAME = {1: 'Red', 2: 'Yellow'};
+const topic = 'fourinarow-za/' + room;
+let s = {g: 0, m: [], w: [0, 0]}, ready = false, online = false, client;
+
+const starter = () => s.g % 2 ? 2 : 1;          // who starts alternates each game
+const turn = () => s.m.length % 2 ? 3 - starter() : starter();
+
+function build() {
+  const b = Array.from({length: 6}, () => Array(7).fill(0));
+  let p = starter(), last = null, win = null;
+  for (const c of s.m) {
+    let r = 5;
+    while (r >= 0 && b[r][c]) r--;
+    if (r < 0) continue;
+    b[r][c] = p; last = [r, c];
+    for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
+      const line = [[r, c]];
+      for (const d of [1, -1]) {
+        let y = r + dr*d, x = c + dc*d;
+        while (b[y]?.[x] === p) { line.push([y, x]); y += dr*d; x += dc*d; }
+      }
+      if (line.length >= 4) win = {p, line};
+    }
+    p = 3 - p;
+  }
+  return {b, last, win};
+}
+
+function draw() {
+  const {b, last, win} = build();
+  const over = win || s.m.length === 42;
+  $('board').replaceChildren(...b.flatMap((row, r) => row.map((v, c) => {
+    const e = document.createElement('button');
+    e.className = 'c' + (v ? ' p' + v : '');
+    if (last && last[0] === r && last[1] === c) e.classList.add('last');
+    if (win?.line.some(([y, x]) => y === r && x === c)) e.classList.add('win');
+    e.setAttribute('aria-label', 'Column ' + (c + 1) + (v ? ', ' + NAME[v] : ', empty'));
+    e.onclick = () => move(c);
+    return e;
+  })));
+  $('status').textContent = !online || !ready ? 'Connecting…'
+    : win ? (win.p === me ? 'You win! 🎉' : 'Your partner wins!')
+    : over ? 'It’s a draw.'
+    : (turn() === me ? 'Your turn' : 'Waiting for your partner') + ' (you are ' + NAME[me] + ')';
+  $('score').textContent = 'Red ' + s.w[0] + '  |  Yellow ' + s.w[1];
+  $('again').hidden = !over;
+}
+
+function send() {
+  client.publish(topic, JSON.stringify(s), {retain: true, qos: 1});
+  draw();
+}
+
+function move(c) {
+  const {b, win} = build();
+  if (!ready || !online || win || turn() !== me || b[0][c]) return;
+  s.m.push(c);
+  send();
+}
+
+$('again').onclick = () => {
+  if (!online) return;
+  const {win} = build();
+  const w = [...s.w];
+  if (win) w[win.p - 1]++;
+  s = {g: s.g + 1, m: [], w};
+  send();
+};
+
+$('invite').onclick = async () => {
+  if (location.hostname.endsWith('claudeusercontent.com') || !location.protocol.startsWith('http')) {
+    $('invite').textContent = 'Put the game online first';
+    return;
+  }
+  const link = location.href.split('#')[0] + '#' + room + '.2';
+  try {
+    if (navigator.share) await navigator.share({title: 'Play me', url: link});
+    else { await navigator.clipboard.writeText(link); $('invite').textContent = 'Link copied'; }
+  } catch (e) { if (e.name !== 'AbortError') prompt('Copy this link:', link); }
+};
+$('invite').hidden = me === 2;
+
+draw();
+if (!window.mqtt) {
+  $('status').textContent = 'Could not load the game. Check your internet and reload.';
+} else {
+  client = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+  client.on('connect', () => {
+    online = true;
+    client.subscribe(topic, {qos: 1}, () => setTimeout(() => { ready = true; draw(); }, 1200));
+  });
+  client.on('close', () => { online = false; ready = false; draw(); });
+  client.on('message', (_, data) => {
+    try {
+      const n = JSON.parse(data);
+      const ok = Array.isArray(n.m) && n.m.length <= 42 && n.m.every(c => Number.isInteger(c) && c >= 0 && c < 7) && Array.isArray(n.w);
+      if (ok && (n.g > s.g || (n.g === s.g && n.m.length > s.m.length))) { s = n; draw(); }
+    } catch (e) {}
+  });
+}
+</script>
+</body>
+</html>
