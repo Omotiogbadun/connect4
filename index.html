@@ -3,28 +3,41 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Four in a Row, for two</title>
+<title>Game night for two</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;padding:20px 12px;background:#1b1f4a;color:#fff;font:16px system-ui,sans-serif;text-align:center}
+body{margin:0;padding:16px 10px;background:#1b1f4a;color:#fff;font:16px system-ui,sans-serif;text-align:center}
 main{max-width:440px;margin:auto}
-h1{margin:0 0 6px;font-size:1.6rem}
-#status{min-height:3em;font-size:1.15rem}
-#board{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;background:#3556e8;padding:8px;border-radius:14px}
-.c{aspect-ratio:1;border:0;border-radius:50%;background:#1b1f4a;padding:0;cursor:pointer}
-.p1{background:#ff4d6d}.p2{background:#ffd23f}
-.win{box-shadow:0 0 0 4px #fff}
-.last{border:3px solid #fff}
-button.a{margin:12px 4px 0;padding:12px 18px;border:0;border-radius:8px;background:#fff;color:#1b1f4a;font-weight:700;font-size:1rem}
+h1{margin:0 0 10px;font-size:1.5rem}
+button{font:inherit;cursor:pointer}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+nav button{padding:9px;border:2px solid #3556e8;border-radius:8px;background:none;color:#fff}
+nav .on{background:#3556e8}
+#status{min-height:3em;font-size:1.1rem}
+#help{opacity:.8;font-size:.9rem}
+.grid{display:grid;gap:6px;background:#3556e8;padding:8px;border-radius:14px}
+.grid button{aspect-ratio:1;border:0;border-radius:50%;background:#1b1f4a;color:#fff;padding:0}
+.grid.rev{gap:3px}.rev .hint{box-shadow:inset 0 0 0 3px #fff8}
+.ttt button{border-radius:10px;font-size:2rem}
+.grid .p1{background:#ff4d6d}.grid .p2{background:#ffd23f}
+.grid .fade{opacity:.4}
+.grid .win{box-shadow:0 0 0 4px #fff}
+.dots{display:grid;grid-template-columns:repeat(4,14px 1fr) 14px;grid-template-rows:repeat(4,14px 70px) 14px}
+.dots *{border:0;padding:0;background:#3a3f75;border-radius:4px}
+.dots .d{background:#fff;border-radius:50%}.dots .b{background:none;margin:4px}
+.dots .p1{background:#ff4d6d}.dots .p2{background:#ffd23f}
+.a{display:inline-block;margin:10px 4px 0;padding:12px 18px;border:0;border-radius:8px;background:#fff;color:#1b1f4a;font-weight:700}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
-<h1>Four in a row</h1>
+<h1>Game night for two</h1>
+<nav id="tabs"></nav>
 <p id="status">Connecting…</p>
 <div id="board"></div>
 <p id="score"></p>
+<p id="help"></p>
 <button class="a" id="invite">Send invite link</button>
 <button class="a" id="again" hidden>Play again</button>
 </main>
@@ -34,84 +47,176 @@ const $ = id => document.getElementById(id);
 let [room, me] = location.hash.slice(1).split('.');
 me = Number(me);
 if (!room || (me !== 1 && me !== 2)) {
-  room = Math.random().toString(36).slice(2, 10);
-  me = 1;
+  room = Math.random().toString(36).slice(2, 10); me = 1;
   try { history.replaceState(null, '', '#' + room + '.1'); } catch (e) {}
 }
-const NAME = {1: 'Red', 2: 'Yellow'};
-const topic = 'fourinarow-za/' + room;
-let s = {g: 0, m: [], w: [0, 0]}, ready = false, online = false, client;
+const base = 'fourinarow-za/' + room;
+const NAMES = {c4: 'Four in a row', ttt: 'Vanishing X and O', dots: 'Dots and boxes', rev: 'Flip it', mind: 'Read my mind', likely: 'Who’s more likely?'};
+const HELP = {
+  c4: 'Get four in a line.',
+  ttt: 'Get three in a line. You only keep three marks: your faded one disappears on your next move.',
+  dots: 'Tap a line. Close a box to score it and go again. Most boxes wins.',
+  mind: 'You both answer in secret. Matching answers score a point.',
+  likely: 'Both pick in secret. Score when you name the same person.',
+  rev: 'Trap your partner’s discs between yours to flip them. Most discs wins.'
+};
+const QUESTIONS = [['Beach','Mountains'],['Call','Text'],['Sweet','Salty'],['Movie night','Night out'],['Sunrise','Sunset'],['Cook at home','Takeaway'],['Road trip','Flight'],['Summer','Winter'],['Big party','Just us two'],['Surprises','Plans'],['Early to bed','Up all night'],['Say sorry first','Wait it out']];
+const LIKELY = ['fall asleep first','send the first text','be late','eat the other one’s food','cry at a movie','start a silly argument','apologise first','get lost','forget a date','plan a surprise','laugh at the wrong moment','spend too much'];
+const games = {rev: {g:0,m:[],w:[0,0]}, c4: {g:0,m:[],w:[0,0]}, ttt: {g:0,m:[],w:[0,0]}, dots: {g:0,m:[],w:[0,0]}};
+const picks = {mind: {1: [], 2: []}, likely: {1: [], 2: []}};
+let tab = 'c4', ready = false, client;
+const topicOf = k => k === 'c4' ? base : base + '/' + k;
 
-const starter = () => s.g % 2 ? 2 : 1;          // who starts alternates each game
-const turn = () => s.m.length % 2 ? 3 - starter() : starter();
-
-function build() {
-  const b = Array.from({length: 6}, () => Array(7).fill(0));
-  let p = starter(), last = null, win = null;
-  for (const c of s.m) {
-    let r = 5;
-    while (r >= 0 && b[r][c]) r--;
-    if (r < 0) continue;
-    b[r][c] = p; last = [r, c];
-    for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
-      const line = [[r, c]];
-      for (const d of [1, -1]) {
-        let y = r + dr*d, x = c + dc*d;
-        while (b[y]?.[x] === p) { line.push([y, x]); y += dr*d; x += dc*d; }
-      }
-      if (line.length >= 4) win = {p, line};
-    }
-    p = 3 - p;
+const lines3 = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+function flips(cells, i, p) {
+  if (cells[i]) return [];
+  const out = [];
+  for (const dr of [-1,0,1]) for (const dc of [-1,0,1]) {
+    let y = Math.floor(i/8)+dr, x = i%8+dc;
+    const run = [];
+    while (y >= 0 && y < 8 && x >= 0 && x < 8 && cells[y*8+x] === 3-p) { run.push(y*8+x); y += dr; x += dc; }
+    if (y >= 0 && y < 8 && x >= 0 && x < 8 && cells[y*8+x] === p) out.push(...run);
   }
-  return {b, last, win};
+  return out;
+}
+function sim(k) {
+  const s = games[k];
+  let p = s.g % 2 ? 2 : 1, winner = 0, over = false, cells, line = [], fade = -1, score = [0, 0];
+  if (k === 'c4') {
+    cells = Array(42).fill(0);
+    for (const c of s.m) {
+      let r = 5;
+      while (r >= 0 && cells[r*7+c]) r--;
+      if (r < 0) continue;
+      cells[r*7+c] = p;
+      for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
+        const run = [r*7+c];
+        for (const d of [1, -1]) {
+          let y = r+dr*d, x = c+dc*d;
+          while (y >= 0 && y < 6 && x >= 0 && x < 7 && cells[y*7+x] === p) { run.push(y*7+x); y += dr*d; x += dc*d; }
+        }
+        if (run.length >= 4) { winner = p; line = run; }
+      }
+      p = 3 - p;
+    }
+    over = winner > 0 || s.m.length >= 42;
+  } else if (k === 'ttt') {
+    cells = Array(9).fill(0);
+    const q = {1: [], 2: []};
+    for (const i of s.m) {
+      cells[i] = p; q[p].push(i);
+      if (q[p].length > 3) cells[q[p].shift()] = 0;
+      const l = lines3.find(l => l.every(j => cells[j] === p));
+      if (l) { winner = p; line = l; }
+      p = 3 - p;
+    }
+    over = winner > 0;
+    if (!over && q[p].length === 3) fade = q[p][0];
+  } else if (k === 'rev') {
+    cells = Array(64).fill(0);
+    cells[27] = cells[36] = 2; cells[28] = cells[35] = 1;
+    for (const i of s.m) {
+      const f = flips(cells, i, p);
+      if (!f.length) continue;
+      for (const j of [i, ...f]) cells[j] = p;
+      if (cells.some((_, j) => flips(cells, j, 3-p).length)) p = 3 - p;
+    }
+    over = !cells.some((_, j) => flips(cells, j, p).length);
+    score = [1, 2].map(n => cells.filter(c => c === n).length);
+    if (over && score[0] !== score[1]) winner = score[0] > score[1] ? 1 : 2;
+  } else {
+    cells = Array(81).fill(0);
+    for (const i of s.m) {
+      cells[i] = p;
+      let closed = false;
+      for (let r = 1; r < 9; r += 2) for (let c = 1; c < 9; c += 2) {
+        const b = r*9+c;
+        if (!cells[b] && [b-9, b+9, b-1, b+1].every(e => cells[e])) { cells[b] = p; score[p-1]++; closed = true; }
+      }
+      if (!closed) p = 3 - p;
+    }
+    over = s.m.length >= 40;
+    if (over && score[0] !== score[1]) winner = score[0] > score[1] ? 1 : 2;
+  }
+  return {cells, turn: p, winner, over, line, fade, score};
 }
 
-function draw() {
-  const {b, last, win} = build();
-  const over = win || s.m.length === 42;
-  $('board').replaceChildren(...b.flatMap((row, r) => row.map((v, c) => {
-    const e = document.createElement('button');
-    e.className = 'c' + (v ? ' p' + v : '');
-    if (last && last[0] === r && last[1] === c) e.classList.add('last');
-    if (win?.line.some(([y, x]) => y === r && x === c)) e.classList.add('win');
-    e.setAttribute('aria-label', 'Column ' + (c + 1) + (v ? ', ' + NAME[v] : ', empty'));
-    e.onclick = () => move(c);
-    return e;
-  })));
-  $('status').textContent = !online || !ready ? 'Connecting…'
-    : win ? (win.p === me ? 'You win! 🎉' : 'Your partner wins!')
-    : over ? 'It’s a draw.'
-    : (turn() === me ? 'Your turn' : 'Waiting for your partner') + ' (you are ' + NAME[me] + ')';
-  $('score').textContent = 'Red ' + s.w[0] + '  |  Yellow ' + s.w[1];
-  $('again').hidden = !over;
-}
-
-function send() {
-  client.publish(topic, JSON.stringify(s), {retain: true, qos: 1});
-  draw();
-}
-
-function move(c) {
-  const {b, win} = build();
-  if (!ready || !online || win || turn() !== me || b[0][c]) return;
-  s.m.push(c);
-  send();
-}
-
-$('again').onclick = () => {
-  if (!online) return;
-  const {win} = build();
-  const w = [...s.w];
-  if (win) w[win.p - 1]++;
-  s = {g: s.g + 1, m: [], w};
-  send();
+const el = (tag, cls, text, click) => {
+  const e = document.createElement(tag);
+  e.className = cls; e.textContent = text;
+  if (click) e.onclick = click;
+  return e;
 };
 
+function draw() {
+  $('tabs').replaceChildren(...Object.keys(NAMES).map(k => {
+    const mine = picks[k] ? picks[k][me].length < picks[k][3-me].length : games[k].m.length && !sim(k).over && sim(k).turn === me;
+    return el('button', k === tab ? 'on' : '', NAMES[k] + (mine ? ' 🔔' : ''), () => { tab = k; draw(); });
+  }));
+  $('help').textContent = HELP[tab];
+  $('again').hidden = true;
+  const board = $('board');
+  if (picks[tab]) return drawMind(board);
+  const v = sim(tab), s = games[tab];
+  board.className = tab === 'dots' ? 'dots' : 'grid ' + tab;
+  board.style.gridTemplateColumns = tab === 'dots' ? '' : 'repeat(' + ({c4: 7, ttt: 3, rev: 8})[tab] + ',1fr)';
+  board.replaceChildren(...v.cells.map((p, i) => {
+    let cls = p ? 'p' + p : '';
+    if (v.line.includes(i)) cls += ' win';
+    if (v.fade === i) cls += ' fade';
+    if (tab === 'rev' && !v.over && v.turn === me && flips(v.cells, i, me).length) cls += ' hint';
+    if (tab === 'dots') {
+      const r = Math.floor(i/9), c = i%9;
+      if ((r+c) % 2) return el('button', cls, '', () => move(i));
+      return el('div', r%2 ? 'b ' + cls : 'd', '');
+    }
+    const b = el('button', cls, tab === 'ttt' && p ? (p === 1 ? '✕' : '◯') : '', () => move(tab === 'c4' ? i%7 : i));
+    b.setAttribute('aria-label', 'Space ' + (i+1));
+    return b;
+  }));
+  $('status').textContent = !ready ? 'Connecting…'
+    : v.over ? (!v.winner ? 'It’s a draw.' : v.winner === me ? 'You win! 🎉' : 'Your partner wins!')
+    : (v.turn === me ? 'Your turn' : 'Waiting for your partner') + ' (you are ' + (me === 1 ? 'Red' : 'Yellow') + ')';
+  $('score').textContent = (tab === 'dots' || tab === 'rev' ? (tab === 'dots' ? 'Boxes' : 'Discs') + ': Red ' + v.score[0] + ', Yellow ' + v.score[1] + '. Games: ' : '') + 'Red ' + s.w[0] + ' | Yellow ' + s.w[1];
+  $('again').hidden = !v.over;
+}
+
+function drawMind(board) {
+  const mine = picks[tab][me], theirs = picks[tab][3-me], key = tab, likely = tab === 'likely';
+  const total = likely ? LIKELY.length : QUESTIONS.length;
+  const opts = i => likely ? ['Me', 'My partner'] : QUESTIONS[i];
+  const say = a => QUESTIONS[done-1][a];
+  const n = mine.length, done = Math.min(n, theirs.length);
+  board.className = ''; board.replaceChildren();
+  const waiting = n > theirs.length, end = n >= total;
+  $('status').textContent = !ready ? 'Connecting…' : waiting ? 'Locked in. Waiting for your partner.' : end ? 'All questions answered!' : 'Question ' + (n+1) + (likely ? ': who is more likely to ' + LIKELY[n] + '?' : ': which one?');
+  if (ready && !waiting && !end) opts(n).forEach((t, i) => board.append(el('button', 'a', t, () => {
+    mine.push(likely ? (i === 0 ? me - 1 : 2 - me) : i); publish(base + '/' + key + me, mine);
+  })));
+  if (done) board.append(el('p', '', 'Last one: you said ' + (likely ? (mine[done-1] === me-1 ? 'you' : 'them') : say(mine[done-1])) + ', they said ' + (likely ? (theirs[done-1] === me-1 ? 'you' : 'themself') : say(theirs[done-1])) + '.'));
+  const match = mine.slice(0, done).filter((a, i) => a === theirs[i]).length;
+  $('score').textContent = 'Matched ' + match + ' of ' + done;
+}
+
+function publish(t, data) {
+  client.publish(t, JSON.stringify(data), {retain: true, qos: 1});
+  draw();
+}
+function move(i) {
+  const v = sim(tab);
+  if (!ready || v.over || v.turn !== me || (tab === 'c4' ? v.cells[i] : v.cells[i])) return;
+  games[tab].m.push(i);
+  publish(topicOf(tab), games[tab]);
+}
+$('again').onclick = () => {
+  if (!ready) return;
+  const v = sim(tab), w = [...games[tab].w];
+  if (v.winner) w[v.winner-1]++;
+  games[tab] = {g: games[tab].g + 1, m: [], w};
+  publish(topicOf(tab), games[tab]);
+};
 $('invite').onclick = async () => {
-  if (location.hostname.endsWith('claudeusercontent.com') || !location.protocol.startsWith('http')) {
-    $('invite').textContent = 'Put the game online first';
-    return;
-  }
+  if (location.hostname.endsWith('claudeusercontent.com') || !location.protocol.startsWith('http')) { $('invite').textContent = 'Put the game online first'; return; }
   const link = location.href.split('#')[0] + '#' + room + '.2';
   try {
     if (navigator.share) await navigator.share({title: 'Play me', url: link});
@@ -121,20 +226,22 @@ $('invite').onclick = async () => {
 $('invite').hidden = me === 2;
 
 draw();
-if (!window.mqtt) {
-  $('status').textContent = 'Could not load the game. Check your internet and reload.';
-} else {
+if (!window.mqtt) $('status').textContent = 'Could not load. Check your internet and reload.';
+else {
   client = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
-  client.on('connect', () => {
-    online = true;
-    client.subscribe(topic, {qos: 1}, () => setTimeout(() => { ready = true; draw(); }, 1200));
-  });
-  client.on('close', () => { online = false; ready = false; draw(); });
-  client.on('message', (_, data) => {
+  client.on('connect', () => client.subscribe([base, base + '/+'], {qos: 1}, () => setTimeout(() => { ready = true; draw(); }, 1200)));
+  client.on('close', () => { ready = false; draw(); });
+  client.on('message', (t, data) => {
     try {
-      const n = JSON.parse(data);
-      const ok = Array.isArray(n.m) && n.m.length <= 42 && n.m.every(c => Number.isInteger(c) && c >= 0 && c < 7) && Array.isArray(n.w);
-      if (ok && (n.g > s.g || (n.g === s.g && n.m.length > s.m.length))) { s = n; draw(); }
+      const n = JSON.parse(data), key = t === base ? 'c4' : t.slice(base.length + 1);
+      if (/^(mind|likely)[12]$/.test(key)) {
+        const p = Number(key.slice(-1)), k = key.slice(0, -1);
+        if (Array.isArray(n) && n.length > picks[k][p].length && n.length <= 12 && n.every(a => a === 0 || a === 1)) picks[k][p] = n;
+      } else if (Object.hasOwn(games, key) && Array.isArray(n.m) && n.m.length <= 500 && n.m.every(i => Number.isInteger(i) && i >= 0 && i < 81) && Array.isArray(n.w)) {
+        const s = games[key];
+        if (n.g > s.g || (n.g === s.g && n.m.length > s.m.length)) games[key] = n;
+      }
+      draw();
     } catch (e) {}
   });
 }
