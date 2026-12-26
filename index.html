@@ -17,6 +17,10 @@ nav .on{background:#3556e8}
 #help{opacity:.8;font-size:.9rem}
 .grid{display:grid;gap:6px;background:#3556e8;padding:8px;border-radius:14px}
 .grid button{aspect-ratio:1;border:0;border-radius:50%;background:#1b1f4a;color:#fff;padding:0}
+.grid.rev,.grid.sea{gap:3px}.sea button{border-radius:6px}.grid .miss{background:#8b93d6}.grid .ship{background:#fff}
+canvas{width:100%;background:#fff;border-radius:12px;touch-action:none}
+input{font:inherit;padding:11px;border-radius:8px;border:0;width:60%}
+.tile{display:inline-block;width:44px;margin:3px;line-height:44px;border-radius:6px;background:#555a8f;font-weight:700}.g{background:#2e9e5b}.y{background:#c99a00}
 .grid.rev{gap:3px}.rev .hint{box-shadow:inset 0 0 0 3px #fff8}
 .ttt button{border-radius:10px;font-size:2rem}
 .grid .p1{background:#ff4d6d}.grid .p2{background:#ffd23f}
@@ -51,18 +55,24 @@ if (!room || (me !== 1 && me !== 2)) {
   try { history.replaceState(null, '', '#' + room + '.1'); } catch (e) {}
 }
 const base = 'fourinarow-za/' + room;
-const NAMES = {c4: 'Four in a row', ttt: 'Vanishing X and O', dots: 'Dots and boxes', rev: 'Flip it', mind: 'Read my mind', likely: 'Who’s more likely?'};
+const NAMES = {c4: 'Four in a row', ttt: 'Vanishing X and O', dots: 'Dots and boxes', rev: 'Flip it', mind: 'Read my mind', likely: 'Who’s more likely?', sea: 'Sea battle', draw: 'Draw and guess', word: 'Secret word', dare: 'Truth or dare'};
 const HELP = {
   c4: 'Get four in a line.',
   ttt: 'Get three in a line. You only keep three marks: your faded one disappears on your next move.',
   dots: 'Tap a line. Close a box to score it and go again. Most boxes wins.',
   mind: 'You both answer in secret. Matching answers score a point.',
   likely: 'Both pick in secret. Score when you name the same person.',
+  sea: 'Ships are placed for you. Tap the top grid to fire. Sink all 14 squares first.',
+  draw: 'One draws, one guesses. You score as a team.',
+  word: 'Set a secret 5-letter word. Green is the right spot, yellow is elsewhere in the word.',
+  dare: 'Take turns. Skip anything you’re not comfortable with.',
   rev: 'Trap your partner’s discs between yours to flip them. Most discs wins.'
 };
 const QUESTIONS = [['Beach','Mountains'],['Call','Text'],['Sweet','Salty'],['Movie night','Night out'],['Sunrise','Sunset'],['Cook at home','Takeaway'],['Road trip','Flight'],['Summer','Winter'],['Big party','Just us two'],['Surprises','Plans'],['Early to bed','Up all night'],['Say sorry first','Wait it out']];
+const EXTRA = [['🌶️ ', 'Kiss on the neck/Kiss on the lips;Slow dance/Long cuddle;Lights on/Lights off;You make the move/I make the move;Teasing texts/Voice notes;Massage for you/Massage for me;My hoodie on you/Dressed to impress;Morning kisses/Goodnight kisses;Whisper it/Show it;Shower together/Bubble bath;Flirt in public/Wait till we’re alone;Kiss in the rain/Kiss in the car;Big spoon/Little spoon;Love bite/Forehead kiss;Spontaneous/Slow build-up'], ['😂 ', 'Fight one giant chicken/Twenty tiny cows;Always hiccuping/Always sneezing;No phone for a week/No snacks for a week;Sing everything/Dance everywhere;Fart in a lift/Burp on a first date;Talk like a baby/Talk like a granny;Wear Crocs to a wedding/Pyjamas to work;Smell like onions/Sound like a goat;Lose your eyebrows/Lose your front tooth;Eat pap with chopsticks/Soup with a fork;Be a cat/Be a dog;Reply all by mistake/Text your ex by mistake;Laugh like a hyena/Cry like a siren;Only whisper/Only shout;Giant head/Tiny hands'], ['👻 ', 'Haunted house/Haunted forest;Ghost in the room/Snake in the bed;Knock at 3am/Phone call with only breathing;Stuck in a lift/Lost in a cave;Zombies/Aliens;Check the noise/Hide under the blanket;Doll that blinks/Mirror that waves;Deep ocean/Outer space;Night in a graveyard/Night in an empty hospital;Spider on your face/Rat in your shoe;Know how it ends/Never know;Whispering walls/Footsteps upstairs;Clown at the window/Shadow by the door;Power cut alone/Flat tyre at midnight;See ghosts/Hear them']].map(([tag, list]) => list.split(';').map(q => q.split('/').map(o => tag + o)));
+for (let i = 0; i < 15; i++) for (const list of EXTRA) QUESTIONS.push(list[i]);
 const LIKELY = ['fall asleep first','send the first text','be late','eat the other one’s food','cry at a movie','start a silly argument','apologise first','get lost','forget a date','plan a surprise','laugh at the wrong moment','spend too much'];
-const games = {rev: {g:0,m:[],w:[0,0]}, c4: {g:0,m:[],w:[0,0]}, ttt: {g:0,m:[],w:[0,0]}, dots: {g:0,m:[],w:[0,0]}};
+const games = {sea: {g:0,m:[],w:[0,0]}, rev: {g:0,m:[],w:[0,0]}, c4: {g:0,m:[],w:[0,0]}, ttt: {g:0,m:[],w:[0,0]}, dots: {g:0,m:[],w:[0,0]}};
 const picks = {mind: {1: [], 2: []}, likely: {1: [], 2: []}};
 let tab = 'c4', ready = false, client;
 const topicOf = k => k === 'c4' ? base : base + '/' + k;
@@ -124,6 +134,17 @@ function sim(k) {
     over = !cells.some((_, j) => flips(cells, j, p).length);
     score = [1, 2].map(n => cells.filter(c => c === n).length);
     if (over && score[0] !== score[1]) winner = score[0] > score[1] ? 1 : 2;
+  } else if (k === 'sea') {
+    cells = Array(64).fill(0);
+    const ships = {1: fleet(1), 2: fleet(2)}, hits = {1: 0, 2: 0};
+    for (const i of s.m) {
+      const hit = ships[3-p].has(i);
+      if (hit) hits[p]++;
+      if (p === me) cells[i] = hit ? 1 : -1;
+      if (hits[p] === 14) winner = p;
+      p = 3 - p;
+    }
+    over = winner > 0; score = [hits[1], hits[2]];
   } else {
     cells = Array(81).fill(0);
     for (const i of s.m) {
@@ -150,18 +171,19 @@ const el = (tag, cls, text, click) => {
 
 function draw() {
   $('tabs').replaceChildren(...Object.keys(NAMES).map(k => {
-    const mine = picks[k] ? picks[k][me].length < picks[k][3-me].length : games[k].m.length && !sim(k).over && sim(k).turn === me;
+    const mine = rank[k] ? (k === 'dare' ? who(ex.dare.r) === me : k === 'word' ? (ex.word.w ? who(ex.word.r) !== me && ex.word.t.length < 6 && !ex.word.t.includes(ex.word.w) : who(ex.word.r) === me && ex.word.r > 0) : ex.draw.s.length && who(ex.draw.r) !== me && ex.guess.r < ex.draw.r) : picks[k] ? picks[k][me].length < picks[k][3-me].length : games[k].m.length && !sim(k).over && sim(k).turn === me;
     return el('button', k === tab ? 'on' : '', NAMES[k] + (mine ? ' 🔔' : ''), () => { tab = k; draw(); });
   }));
   $('help').textContent = HELP[tab];
   $('again').hidden = true;
   const board = $('board');
+  if (rank[tab]) return drawExtra(board);
   if (picks[tab]) return drawMind(board);
   const v = sim(tab), s = games[tab];
   board.className = tab === 'dots' ? 'dots' : 'grid ' + tab;
-  board.style.gridTemplateColumns = tab === 'dots' ? '' : 'repeat(' + ({c4: 7, ttt: 3, rev: 8})[tab] + ',1fr)';
+  board.style.gridTemplateColumns = tab === 'dots' ? '' : 'repeat(' + ({c4: 7, ttt: 3, rev: 8, sea: 8})[tab] + ',1fr)';
   board.replaceChildren(...v.cells.map((p, i) => {
-    let cls = p ? 'p' + p : '';
+    let cls = p > 0 ? 'p' + p : p < 0 ? 'miss' : '';
     if (v.line.includes(i)) cls += ' win';
     if (v.fade === i) cls += ' fade';
     if (tab === 'rev' && !v.over && v.turn === me && flips(v.cells, i, me).length) cls += ' hint';
@@ -174,10 +196,20 @@ function draw() {
     b.setAttribute('aria-label', 'Space ' + (i+1));
     return b;
   }));
+  if (tab === 'sea') {
+    const mineShips = fleet(me), theirs = sim('sea'), foe = new Set();
+    let p = s.g % 2 ? 2 : 1;
+    for (const i of s.m) { if (p !== me) foe.add(i); p = 3 - p; }
+    const own = el('div', '', '');
+    own.style.cssText = 'grid-column:1/-1;display:grid;grid-template-columns:repeat(8,1fr);gap:2px;width:55%;margin:12px auto 0';
+    for (let i = 0; i < 64; i++) own.append(el('button', foe.has(i) ? (mineShips.has(i) ? 'p' + (3-me) : 'miss') : mineShips.has(i) ? 'ship' : '', ''));
+    board.append(el('div', '', 'Your ships'), own);
+    board.lastChild.previousSibling.style.gridColumn = '1/-1';
+  }
   $('status').textContent = !ready ? 'Connecting…'
     : v.over ? (!v.winner ? 'It’s a draw.' : v.winner === me ? 'You win! 🎉' : 'Your partner wins!')
     : (v.turn === me ? 'Your turn' : 'Waiting for your partner') + ' (you are ' + (me === 1 ? 'Red' : 'Yellow') + ')';
-  $('score').textContent = (tab === 'dots' || tab === 'rev' ? (tab === 'dots' ? 'Boxes' : 'Discs') + ': Red ' + v.score[0] + ', Yellow ' + v.score[1] + '. Games: ' : '') + 'Red ' + s.w[0] + ' | Yellow ' + s.w[1];
+  $('score').textContent = (v.score[0] + v.score[1] ? ({dots: 'Boxes', rev: 'Discs', sea: 'Hits'})[tab] + ': Red ' + v.score[0] + ', Yellow ' + v.score[1] + '. Games: ' : '') + 'Red ' + s.w[0] + ' | Yellow ' + s.w[1];
   $('again').hidden = !v.over;
 }
 
@@ -225,6 +257,111 @@ $('invite').onclick = async () => {
 };
 $('invite').hidden = me === 2;
 
+const DOODLES = ['elephant','umbrella','pizza','bicycle','wedding ring','ghost','banana','aeroplane','snake','birthday cake','guitar','spider','house','rainbow','fish','crown','taxi','moon','giraffe','kiss','mountain','phone','snowman','heart','dog','boat','glasses','tree'];
+const TRUTHS = ['What did you first notice about me?','What’s your favourite memory of us?','What do I do that you find most attractive?','What’s something you’ve been shy to tell me?','When did you last miss me badly?','What’s your most embarrassing moment?','What scares you about the future?','Where would you love to be kissed right now?','What’s one thing I could do better?','Which song makes you think of me?'];
+const DARES = ['Send me a voice note singing a love song.','Send a selfie with your silliest face.','Describe our dream date in a voice note.','Text me three things you love about me.','Do your best impression of me.','Send the last photo you took.','Flirt with me using only emojis.','Blow me a kiss on video.','Dance for 15 seconds and send it.','Give me a new nickname and use it all day.'];
+const ex = {draw: {r: 0, s: [], score: 0}, guess: {r: 0, n: 0, t: ''}, word: {r: 0, w: '', t: []}, dare: {r: 0, q: ''}};
+const rank = {draw: x => x.r*10000 + x.s.length, guess: x => x.r*10000 + x.n, word: x => x.r*100 + (x.w ? 1 : 0) + x.t.length, dare: x => x.r*2 + (x.q ? 1 : 0)};
+const valid = {draw: x => Array.isArray(x.s) && x.s.every(Array.isArray), guess: x => typeof x.t === 'string', word: x => typeof x.w === 'string' && Array.isArray(x.t) && x.t.every(t => typeof t === 'string'), dare: x => typeof x.q === 'string'};
+const who = r => r % 2 ? 2 : 1;
+const post = (k, v) => { ex[k] = v; publish(base + '/' + k, v); };
+
+function fleet(p) {
+  let h = 7;
+  for (const ch of room + games.sea.g + '-' + p) h = (h*31 + ch.charCodeAt(0)) % 2147483647;
+  const rnd = n => (h = h*48271 % 2147483647) % n;
+  const used = new Set();
+  for (const len of [4,3,3,2,2]) for (;;) {
+    const down = rnd(2), r = rnd(down ? 9-len : 8), c = rnd(down ? 8 : 9-len);
+    const cs = Array.from({length: len}, (_, i) => (r + (down ? i : 0))*8 + c + (down ? 0 : i));
+    if (cs.some(x => used.has(x))) continue;
+    cs.forEach(x => used.add(x)); break;
+  }
+  return used;
+}
+
+const canvas = document.createElement('canvas');
+canvas.width = canvas.height = 300;
+let stroke = null;
+const at = e => { const b = canvas.getBoundingClientRect(); return [Math.round((e.clientX-b.left)*300/b.width), Math.round((e.clientY-b.top)*300/b.height)]; };
+function paint() {
+  const c = canvas.getContext('2d');
+  c.clearRect(0, 0, 300, 300); c.lineWidth = 4; c.lineCap = c.lineJoin = 'round';
+  for (const l of stroke ? [...ex.draw.s, stroke] : ex.draw.s) {
+    c.beginPath(); c.moveTo(l[0], l[1]);
+    for (let i = 0; i < l.length; i += 2) c.lineTo(l[i], l[i+1]);
+    c.stroke();
+  }
+}
+canvas.onpointerdown = e => { if (!ready || who(ex.draw.r) !== me) return; canvas.setPointerCapture(e.pointerId); stroke = at(e); paint(); };
+canvas.onpointermove = e => { if (stroke) { stroke.push(...at(e)); paint(); } };
+canvas.onpointerup = canvas.onpointercancel = () => { if (!stroke) return; const l = stroke; stroke = null; post('draw', {...ex.draw, s: [...ex.draw.s, l]}); };
+
+const box = document.createElement('input');
+box.autocomplete = 'off';
+const sendBtn = el('button', 'a', 'Send', () => {
+  const t = box.value.trim().toLowerCase();
+  if (!ready || !t) return;
+  if (tab === 'draw') post('guess', {r: ex.draw.r, n: ex.guess.r === ex.draw.r ? ex.guess.n + 1 : 1, t});
+  else {
+    if (!/^[a-z]{5}$/.test(t)) { $('status').textContent = 'Use exactly 5 letters.'; return; }
+    const x = ex.word;
+    post('word', x.w ? {...x, t: [...x.t, t]} : {...x, w: t});
+  }
+  box.value = '';
+});
+const form = el('div', '', ''); form.append(box, sendBtn);
+const art = el('div', '', ''), info = el('div', '', '');
+box.onkeydown = e => { if (e.key === 'Enter') sendBtn.onclick(); };
+
+function drawExtra(board) {
+  board.className = '';
+  if (board.firstChild !== art) { board.replaceChildren(art, info, form); }
+  info.replaceChildren(); form.hidden = true; $('score').textContent = '';
+  let msg = '';
+  if (tab === 'draw') {
+    if (art.firstChild !== canvas) art.replaceChildren(canvas);
+    paint();
+    const d = ex.draw, drawer = who(d.r) === me, g = ex.guess.r === d.r ? ex.guess.t : '';
+    let h = d.r; for (const ch of room) h += ch.charCodeAt(0)*7;
+    const word = DOODLES[(h + d.r*5) % DOODLES.length], solved = g === word;
+    msg = solved ? 'Correct! It was ' + word + '.' : drawer ? 'Draw this: ' + word : 'Guess what your partner is drawing.';
+    if (g && !solved) info.append(el('p', '', 'Last guess: ' + g));
+    form.hidden = drawer || solved; box.maxLength = 30;
+    info.append(el('button', 'a', solved ? 'Next round' : 'Skip word', () => ready && post('draw', {r: d.r+1, s: [], score: d.score + (solved ? 1 : 0)})));
+    $('score').textContent = 'Team score: ' + (d.score + (solved ? 1 : 0));
+  } else if (tab === 'word') {
+    art.replaceChildren();
+    const x = ex.word, setter = who(x.r) === me, won = x.t.includes(x.w) && x.w, over = won || x.t.length >= 6;
+    for (const t of x.t) {
+      const row = el('div', '', '');
+      const left = [...x.w].filter((ch, i) => t[i] !== ch);
+      [...t].forEach((ch, i) => {
+        let cls = 'tile';
+        if (x.w[i] === ch) cls += ' g';
+        else if (left.includes(ch)) { cls += ' y'; left.splice(left.indexOf(ch), 1); }
+        row.append(el('span', cls, ch.toUpperCase()));
+      });
+      info.append(row);
+    }
+    msg = over ? (won ? 'Solved in ' + x.t.length + '!' : 'Out of tries. The word was ' + x.w + '.')
+      : !x.w ? (setter ? 'Type a secret word for your partner.' : 'Your partner is choosing a word.')
+      : setter ? 'Your word is ' + x.w + '. Watch them guess.' : 'Guess the word. Tries left: ' + (6 - x.t.length);
+    form.hidden = over || (x.w ? setter : !setter); box.maxLength = 5;
+    if (over) info.append(el('button', 'a', 'Next word', () => ready && post('word', {r: x.r+1, w: '', t: []})));
+  } else {
+    art.replaceChildren();
+    const x = ex.dare, mine = who(x.r) === me;
+    msg = mine ? 'Your turn. Truth or dare?' : 'Your partner’s turn.';
+    if (x.q) {
+      info.append(el('h2', '', x.q));
+      if (mine) info.append(el('button', 'a', 'Done', () => ready && post('dare', {r: x.r+1, q: ''})));
+    } else if (mine) for (const [name, list] of [['Truth', TRUTHS], ['Dare', DARES]])
+      info.append(el('button', 'a', name, () => ready && post('dare', {r: x.r, q: name + ': ' + list[Math.floor(Math.random()*list.length)]})));
+  }
+  $('status').textContent = ready ? msg : 'Connecting…';
+}
+
 draw();
 if (!window.mqtt) $('status').textContent = 'Could not load. Check your internet and reload.';
 else {
@@ -236,7 +373,9 @@ else {
       const n = JSON.parse(data), key = t === base ? 'c4' : t.slice(base.length + 1);
       if (/^(mind|likely)[12]$/.test(key)) {
         const p = Number(key.slice(-1)), k = key.slice(0, -1);
-        if (Array.isArray(n) && n.length > picks[k][p].length && n.length <= 12 && n.every(a => a === 0 || a === 1)) picks[k][p] = n;
+        if (Array.isArray(n) && n.length > picks[k][p].length && n.length <= 60 && n.every(a => a === 0 || a === 1)) picks[k][p] = n;
+      } else if (Object.hasOwn(rank, key)) {
+        if (Number.isInteger(n.r) && valid[key](n) && rank[key](n) > rank[key](ex[key])) ex[key] = n;
       } else if (Object.hasOwn(games, key) && Array.isArray(n.m) && n.m.length <= 500 && n.m.every(i => Number.isInteger(i) && i >= 0 && i < 81) && Array.isArray(n.w)) {
         const s = games[key];
         if (n.g > s.g || (n.g === s.g && n.m.length > s.m.length)) games[key] = n;
